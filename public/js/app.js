@@ -153,8 +153,16 @@
   }
 
   // ---------- live games ----------
-  const LIVE_POLL_MS = 60 * 1000;     // how often to check whether games are being played
-  const LIVE_REFRESH_MS = 30 * 1000;  // refresh rate of the live list and live match pages
+  // Live checks follow the real fixture list instead of running at a fixed rate 24/7:
+  // every minute while a game is (or should be) on, otherwise asleep until just before
+  // the next kick-off.
+  const MIN = 60 * 1000;
+  const LIVE_POLL_MS = 1 * MIN;          // while games are live or about to start
+  const PRE_KICKOFF_MS = 1 * MIN;        // wake up this long before the next kick-off
+  const MATCH_WINDOW_MS = 150 * MIN;     // a game can be on for ~2.5 h after kick-off (delays, extra time)
+  const MAX_SLEEP_MS = 3 * 60 * MIN;     // re-read the fixture list at least this often (schedule changes)
+  const ERROR_RETRY_MS = 5 * MIN;
+  const LIVE_REFRESH_MS = 30 * 1000;     // refresh rate of the live list and live match pages
   let liveMatches = [];
 
   async function loadLiveMatches() {
@@ -170,10 +178,47 @@
     tab.querySelector('.live-count').textContent = liveMatches.length;
   }
 
+  // Decides when to check for live games next, from today's and the coming week's fixtures.
+  async function nextLiveCheckDelay() {
+    if (liveMatches.length) return { ms: LIVE_POLL_MS, reason: 'games are live' };
+    const results = await Promise.allSettled(LEAGUES.map((l) => source().getUpcomingMatches(l.code, 7)));
+    if (results.every((r) => r.status === 'rejected')) return { ms: ERROR_RETRY_MS, reason: 'fixtures unavailable' };
+    const now = Date.now();
+    const kickoffs = results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
+      .filter((m) => m.status !== 'FINISHED')
+      .map((m) => new Date(m.utcDate).getTime());
+    // A game that kicked off recently but isn't reported live yet (delayed start, data lag).
+    if (kickoffs.some((t) => t <= now && now - t < MATCH_WINDOW_MS)) return { ms: LIVE_POLL_MS, reason: 'kick-off time passed' };
+    const next = kickoffs.filter((t) => t > now).sort((a, b) => a - b)[0];
+    if (!next) return { ms: MAX_SLEEP_MS, reason: 'no fixtures in the next 7 days' };
+    const ms = Math.min(Math.max(next - now - PRE_KICKOFF_MS, LIVE_POLL_MS), MAX_SLEEP_MS);
+    return { ms, reason: 'next kick-off ' + new Date(next).toISOString() };
+  }
+
+  let liveTimer = null;
+  let liveCheckRunning = false;
   async function checkLive() {
-    if (!navigator.onLine) return;
-    liveMatches = await loadLiveMatches();
-    updateLiveNav();
+    clearTimeout(liveTimer);
+    if (!navigator.onLine) return; // the "online" event starts checking again
+    if (document.visibilityState !== 'visible') return; // resumed by "visibilitychange"
+    if (liveCheckRunning) return;
+    liveCheckRunning = true;
+    let plan;
+    try {
+      const before = liveMatches.map((m) => m.id + m.clock + m.score.home + m.score.away).join();
+      liveMatches = await loadLiveMatches();
+      updateLiveNav();
+      // Keep an open Live page in sync when games start or end.
+      const after = liveMatches.map((m) => m.id + m.clock + m.score.home + m.score.away).join();
+      if (location.hash.startsWith('#/live') && before !== after) renderLive(routeToken, true);
+      plan = await nextLiveCheckDelay();
+    } catch (e) {
+      plan = { ms: ERROR_RETRY_MS, reason: 'error: ' + e.message };
+    } finally {
+      liveCheckRunning = false;
+    }
+    window.__liveCheck = { next: new Date(Date.now() + plan.ms).toISOString(), ...plan }; // for debugging
+    liveTimer = setTimeout(checkLive, plan.ms);
   }
 
   function liveRow(m) {
@@ -211,7 +256,8 @@
             ${matches.filter((m) => m.league === l.code).map(liveRow).join('')}
           </section>`).join('')
       : `<div class="card empty-page"><p>No games are being played right now.</p><p><a href="#/upcoming">See coming matches ›</a></p></div>`;
-    setPageRefresh(() => renderLive(token, true), LIVE_REFRESH_MS);
+    // Refresh only while games are on; when none are, checkLive() re-renders this page once one starts.
+    if (matches.length) setPageRefresh(() => renderLive(token, true), LIVE_REFRESH_MS);
   }
 
   // Periodic refresh for the current page; cleared whenever the route changes.
@@ -523,8 +569,10 @@
   try { localStorage.removeItem('dataSource'); localStorage.removeItem('fdApiKey'); } catch (e) { /* ignore */ }
   route();
 
-  // Check for live games now, every minute, and when the app comes back to the foreground.
+  // Check for live games now, then on the schedule from nextLiveCheckDelay(),
+  // and again whenever the app comes back to the foreground. Hidden tabs don't poll.
   checkLive();
-  setInterval(() => { if (document.visibilityState === 'visible') checkLive(); }, LIVE_POLL_MS);
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkLive(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkLive(); else clearTimeout(liveTimer);
+  });
 })();

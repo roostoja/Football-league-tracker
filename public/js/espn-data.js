@@ -159,7 +159,9 @@
         const t = new Date(e.date);
         if (!st || seen.has(e.id)) return;
         const live = st.state === 'in';
-        if (live || (st.state === 'pre' && t >= now && t <= end)) {
+        // Keep games whose kick-off just passed but haven't started yet (delays, data lag).
+        const delayed = t >= new Date(now.getTime() - 3 * 3600000);
+        if (live || (st.state === 'pre' && delayed && t <= end)) {
           seen.add(e.id);
           out.push(mapScoreboardEvent(e, code));
         }

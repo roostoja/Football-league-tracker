@@ -11,6 +11,7 @@ A simple static website showing recent results, top scorers and match details fo
 
 - **Dashboard**: the latest games and top 5 scorers for every league
 - **Live**: a tab that appears only while games are being played. It shows the current minute and score and updates every 30 seconds. Tapping a game opens its live match page with the minute, goals with scorers and assists, cards, substitutions and statistics, which also refreshes automatically
+  - Checking for live games follows the real fixture list: every minute while a game is on (or its kick-off time has passed), otherwise the app sleeps until 1 minute before the next kick-off, re-reading the fixtures at least every 3 hours. Nothing is checked while the app is in the background; it checks again as soon as it's reopened
 - **Coming matches**: all fixtures for the next 7 days across the four leagues, grouped by day, with a league filter and live games marked
 - **League pages**: recent games grouped by date and the top 15 scorers
 - **Match pages**: the score and half-time score, goal scorers under each team, venue and attendance, team statistics (possession, shots, corners, passes, tackles, cards…), a full timeline of goals with assists, cards, substitutions and missed penalties, and a **Watch recap video** button
