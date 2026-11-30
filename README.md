@@ -10,6 +10,7 @@ A simple static website showing recent results, top scorers and match details fo
 ## Features
 
 - **Dashboard**: the latest games and top 5 scorers for every league
+- **Live**: a tab that appears only while games are being played. It shows the current minute and score and updates every 30 seconds. Tapping a game opens its live match page with the minute, goals with scorers and assists, cards, substitutions and statistics, which also refreshes automatically
 - **Coming matches**: all fixtures for the next 7 days across the four leagues, grouped by day, with a league filter and live games marked
 - **League pages**: recent games grouped by date and the top 15 scorers
 - **Match pages**: the score and half-time score, goal scorers under each team, venue and attendance, team statistics (possession, shots, corners, passes, tackles, cards…), a full timeline of goals with assists, cards, substitutions and missed penalties, and a **Watch recap video** button
@@ -58,7 +59,7 @@ Connect the repository with the host's default settings; no build command is nee
 | Backup results (if ESPN is down) | football-data.org | Score only, no goal details. |
 | Recap video | ESPN highlights if they can be played in Estonia, otherwise a YouTube search | ESPN's highlight clips are mostly limited to the UK and Ireland. |
 
-Both APIs are called through the site's `/api` proxy (`lib/football-proxy.mjs`), which caches responses for 5 minutes. Opening `public/index.html` directly as a file doesn't work; use `node server.js` or a supported host.
+Both APIs are called through the site's `/api` proxy (`lib/football-proxy.mjs`), which caches responses for 5 minutes (30 seconds for live scores and match details). Opening `public/index.html` directly as a file doesn't work; use `node server.js` or a supported host.
 
 football-data.org free-tier notes:
 - The limit is 10 requests a minute, so responses are cached for 5 minutes.

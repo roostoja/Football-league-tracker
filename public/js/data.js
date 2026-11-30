@@ -29,6 +29,15 @@
       }
       return fd.getUpcomingMatches(code, days);
     },
+    async getLiveMatches(code) {
+      try {
+        return await espn.getLiveMatches(code);
+      } catch (e) {
+        console.warn('ESPN unavailable, using football-data.org:', e);
+      }
+      const matches = await fd.getLiveMatches(code);
+      return matches.map((m) => ({ ...m, id: 'fd' + m.id }));
+    },
     getScorers(code, limit) {
       return fd.getScorers(code, limit);
     },

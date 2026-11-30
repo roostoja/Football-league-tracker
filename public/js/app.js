@@ -140,14 +140,85 @@
     const l = league(m.league);
     const d = new Date(m.utcDate);
     const live = m.status === 'LIVE';
+    const tag = live ? 'a' : 'div';
+    const href = live ? ` href="#/match/${esc(m.league)}/${encodeURIComponent(m.id)}"` : '';
     return `
-      <div class="match-row upcoming" data-league="${esc(m.league)}">
-        <span class="match-when">${live ? '<span class="live-tag">Live</span>' : `<span>${fmtTime.format(d)}</span>`}</span>
+      <${tag} class="match-row upcoming${live ? ' is-live' : ''}" data-league="${esc(m.league)}"${href}>
+        <span class="match-when">${live ? `<span class="live-tag">${esc(m.clock || 'Live')}</span>` : `<span>${fmtTime.format(d)}</span>`}</span>
         <span class="team home"><span class="team-name">${esc(m.home.name)}</span>${crest(m.home, 22)}</span>
         <span class="score vs">${live && m.score.home != null ? `${m.score.home}<span class="sep">:</span>${m.score.away}` : 'vs'}</span>
         <span class="team away">${crest(m.away, 22)}<span class="team-name">${esc(m.away.name)}</span></span>
         <span class="comp-tag" style="--league:${l.color}" title="${esc(l.name)}"><span class="league-dot"></span><span class="comp-name">${esc(l.name)}</span></span>
-      </div>`;
+      </${tag}>`;
+  }
+
+  // ---------- live games ----------
+  const LIVE_POLL_MS = 60 * 1000;     // how often to check whether games are being played
+  const LIVE_REFRESH_MS = 30 * 1000;  // refresh rate of the live list and live match pages
+  let liveMatches = [];
+
+  async function loadLiveMatches() {
+    const results = await Promise.allSettled(LEAGUES.map((l) => source().getLiveMatches(l.code)));
+    return results.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+  }
+
+  // Shows the "Live" tab only while games are being played.
+  function updateLiveNav() {
+    const tab = document.querySelector('.league-nav a[data-code="live"]');
+    if (!tab) return;
+    tab.hidden = liveMatches.length === 0;
+    tab.querySelector('.live-count').textContent = liveMatches.length;
+  }
+
+  async function checkLive() {
+    if (!navigator.onLine) return;
+    liveMatches = await loadLiveMatches();
+    updateLiveNav();
+  }
+
+  function liveRow(m) {
+    return `
+      <a class="match-row live-row" href="#/match/${esc(m.league)}/${encodeURIComponent(m.id)}">
+        <span class="match-when"><span class="live-tag">${esc(m.clock || 'Live')}</span></span>
+        <span class="team home"><span class="team-name">${esc(m.home.name)}</span>${crest(m.home, 22)}</span>
+        <span class="score live-score">${m.score.home ?? 0}<span class="sep">:</span>${m.score.away ?? 0}</span>
+        <span class="team away">${crest(m.away, 22)}<span class="team-name">${esc(m.away.name)}</span></span>
+        <span class="chev" aria-hidden="true">›</span>
+      </a>`;
+  }
+
+  async function renderLive(token, silent) {
+    setActiveNav('live');
+    document.title = 'Live · Football Tracker';
+    if (!silent) {
+      app.innerHTML = `
+        <section class="page-head">
+          <h1><span class="live-dot" aria-hidden="true"></span> Live now</h1>
+          <p class="muted">Games being played right now. Updates automatically every ${LIVE_REFRESH_MS / 1000} seconds.</p>
+        </section>
+        <div id="live-list">${loading}</div>`;
+    }
+    const matches = await loadLiveMatches();
+    if (token !== routeToken) return;
+    liveMatches = matches;
+    updateLiveNav();
+    const box = document.getElementById('live-list');
+    if (!box) return;
+    box.innerHTML = matches.length
+      ? LEAGUES.filter((l) => matches.some((m) => m.league === l.code)).map((l) => `
+          <section class="card live-league" style="--league:${l.color}">
+            <header class="card-head"><a href="#/league/${l.code}" class="league-title"><span class="league-dot"></span>${esc(l.name)}</a></header>
+            ${matches.filter((m) => m.league === l.code).map(liveRow).join('')}
+          </section>`).join('')
+      : `<div class="card empty-page"><p>No games are being played right now.</p><p><a href="#/upcoming">See coming matches ›</a></p></div>`;
+    setPageRefresh(() => renderLive(token, true), LIVE_REFRESH_MS);
+  }
+
+  // Periodic refresh for the current page; cleared whenever the route changes.
+  let pageTimer = null;
+  function setPageRefresh(fn, ms) {
+    clearTimeout(pageTimer);
+    pageTimer = fn ? setTimeout(() => { if (document.visibilityState === 'visible') fn(); else setPageRefresh(fn, ms); }, ms) : null;
   }
 
   async function renderUpcoming(token) {
@@ -307,24 +378,37 @@
           <span class="tl-body">${icon}<span><span class="tl-main">${main}</span>${sub ? `<span class="tl-sub muted">${sub}</span>` : ''}</span></span>
         </li>`);
     });
-    if (!htShown && m.halfTime && m.halfTime.home != null) out.push(`<li class="tl-break">Half-time ${m.halfTime.home}–${m.halfTime.away}</li>`);
-    out.push(`<li class="tl-break">Full-time ${m.score.home}–${m.score.away}</li>`);
+    const finished = m.status !== 'LIVE' && m.status !== 'SCHEDULED';
+    const pastHalfTime = finished || m.clock === 'HT';
+    if (!htShown && pastHalfTime && m.halfTime && m.halfTime.home != null) out.push(`<li class="tl-break">Half-time ${m.halfTime.home}–${m.halfTime.away}</li>`);
+    if (finished) out.push(`<li class="tl-break">Full-time ${m.score.home}–${m.score.away}</li>`);
+    else if (m.status === 'LIVE') out.push(`<li class="tl-break tl-live">Live ${esc(m.clock || '')} · ${m.score.home}–${m.score.away}</li>`);
     return `<ol class="timeline">${out.join('')}</ol>`;
   }
 
-  async function renderMatch(code, id, token) {
+  async function renderMatch(code, id, token, silent) {
     const l = league(code);
     if (!l) return renderNotFound();
-    setActiveNav(code);
-    app.innerHTML = loading;
+    if (!silent) {
+      setActiveNav(code);
+      app.innerHTML = loading;
+    }
     let m;
     try {
       m = await source().getMatch(code, id);
     } catch (err) {
-      if (token === routeToken) app.innerHTML = `<a href="#/league/${esc(code)}" class="back">‹ ${esc(l.name)}</a>${errorBox(err)}`;
+      if (token !== routeToken) return;
+      if (silent) return setPageRefresh(() => renderMatch(code, id, token, true), LIVE_REFRESH_MS); // keep last view, retry
+      app.innerHTML = `<a href="#/league/${esc(code)}" class="back">‹ ${esc(l.name)}</a>${errorBox(err)}`;
       return;
     }
     if (token !== routeToken) return;
+    const isLive = m.status === 'LIVE';
+    const isScheduled = m.status === 'SCHEDULED';
+    if (isLive) {
+      setActiveNav('live');
+      setPageRefresh(() => renderMatch(code, id, token, true), LIVE_REFRESH_MS);
+    }
     document.title = `${m.home.name} ${m.score.home}–${m.score.away} ${m.away.name} · Football Tracker`;
     const d = new Date(m.utcDate);
     const meta = [
@@ -343,16 +427,19 @@
           <div class="sb-team">${crest(m.home, 64)}<span>${esc(m.home.name)}</span>${goalSummary(m, 'home')}</div>
           <div class="sb-score">
             <div class="sb-goals">${m.score.home ?? '–'}<span class="sep">–</span>${m.score.away ?? '–'}</div>
-            <div class="sb-status">Full-time${m.halfTime && m.halfTime.home != null ? ` · HT ${m.halfTime.home}–${m.halfTime.away}` : ''}</div>
+            <div class="sb-status">${isLive
+              ? `<span class="live-tag big">${m.clock === 'HT' ? 'Half-time' : 'Live ' + esc(m.clock || '')}</span>`
+              : isScheduled ? `Kick-off ${fmtTime.format(d)}`
+              : `Full-time${m.halfTime && m.halfTime.home != null ? ` · HT ${m.halfTime.home}–${m.halfTime.away}` : ''}`}</div>
           </div>
           <div class="sb-team">${crest(m.away, 64)}<span>${esc(m.away.name)}</span>${goalSummary(m, 'away')}</div>
         </div>
         <ul class="sb-meta">${meta.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
-        <a class="btn recap" href="${esc(m.recap ? m.recap.url : youtubeUrl(m))}" target="_blank" rel="noopener noreferrer"${m.recap ? ` title="${esc(m.recap.title)}"` : ''}>
+        ${isLive ? `<p class="muted small live-note">Updates automatically every ${LIVE_REFRESH_MS / 1000} seconds.</p>` : isScheduled ? '' : `<a class="btn recap" href="${esc(m.recap ? m.recap.url : youtubeUrl(m))}" target="_blank" rel="noopener noreferrer"${m.recap ? ` title="${esc(m.recap.title)}"` : ''}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
           Watch recap video
         </a>
-        ${m.recap ? `<div class="recap-alt small"><a href="${esc(youtubeUrl(m))}" target="_blank" rel="noopener noreferrer">Or find highlights on YouTube</a></div>` : ''}
+        ${m.recap ? `<div class="recap-alt small"><a href="${esc(youtubeUrl(m))}" target="_blank" rel="noopener noreferrer">Or find highlights on YouTube</a></div>` : ''}`}
       </section>
       <div class="match-layout">
         <section class="card">
@@ -377,9 +464,11 @@
   let routeToken = 0;
   function route() {
     const token = ++routeToken;
+    setPageRefresh(null);
     const parts = (location.hash.replace(/^#\/?/, '') || '').split('/').map(decodeURIComponent);
     window.scrollTo(0, 0);
     if (!parts[0]) return renderDashboard(token);
+    if (parts[0] === 'live') return renderLive(token);
     if (parts[0] === 'upcoming') return renderUpcoming(token);
     if (parts[0] === 'league' && parts[1]) return renderLeague(parts[1], token);
     if (parts[0] === 'match' && parts[1] && parts[2]) return renderMatch(parts[1], parts[2], token);
@@ -389,6 +478,7 @@
   // League nav
   document.querySelector('.league-nav').innerHTML =
     `<a href="#/" data-code="home">Dashboard</a>` +
+    `<a href="#/live" data-code="live" class="live-nav" hidden><span class="live-dot" aria-hidden="true"></span>Live <span class="live-count"></span></a>` +
     `<a href="#/upcoming" data-code="upcoming">Coming matches</a>` +
     LEAGUES.map((l) => `<a href="#/league/${l.code}" data-code="${l.code}" style="--league:${l.color}"><span class="league-dot"></span>${esc(l.name)}</a>`).join('');
 
@@ -424,6 +514,7 @@
     updateOnline();
     try { sessionStorage.clear(); } catch (e) { /* ignore */ }
     route();
+    checkLive();
   });
   updateOnline();
 
@@ -431,4 +522,9 @@
   // Clean up settings stored by older versions of the site.
   try { localStorage.removeItem('dataSource'); localStorage.removeItem('fdApiKey'); } catch (e) { /* ignore */ }
   route();
+
+  // Check for live games now, every minute, and when the app comes back to the foreground.
+  checkLive();
+  setInterval(() => { if (document.visibilityState === 'visible') checkLive(); }, LIVE_POLL_MS);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkLive(); });
 })();

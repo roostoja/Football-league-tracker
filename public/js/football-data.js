@@ -98,6 +98,14 @@
         .map((m) => ({ ...mapMatch(m, code), status: ['IN_PLAY', 'PAUSED'].includes(m.status) ? 'LIVE' : 'SCHEDULED' }))
         .sort((a, b) => a.utcDate.localeCompare(b.utcDate));
     },
+    // Fallback for live games: score only (the free plan has no minute or scorers).
+    async getLiveMatches(code) {
+      const today = ymd(new Date());
+      const data = await api(`/competitions/${code}/matches?dateFrom=${today}&dateTo=${today}`);
+      return (data.matches || [])
+        .filter((m) => ['IN_PLAY', 'PAUSED'].includes(m.status))
+        .map((m) => ({ ...mapMatch(m, code), status: 'LIVE', clock: m.status === 'PAUSED' ? 'HT' : 'Live' }));
+    },
     async getScorers(code, limit = 10) {
       // Always fetch the same list (top 15) so the dashboard and league page share one cached request.
       const data = await api(`/competitions/${code}/scorers?limit=15`);

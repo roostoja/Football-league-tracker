@@ -121,6 +121,21 @@ main { padding-top: 20px; padding-bottom: 32px; min-height: 60vh; }
   .chev { display: none; }
   .team .crest { display: none; }
 }
+/* live games */
+.league-nav a.live-nav { color: var(--red); font-weight: 600; }
+.league-nav a.live-nav.active { border-bottom-color: var(--red); }
+.league-nav a[hidden] { display: none; }
+.live-count { font-size: .75rem; background: var(--red); color: #fff; border-radius: 999px; padding: 0 6px; line-height: 1.5; }
+.live-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--red); display: inline-block; flex: none; animation: live-pulse 1.4s ease-in-out infinite; }
+h1 .live-dot { width: 12px; height: 12px; vertical-align: middle; }
+@keyframes live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+.live-league { border-top: 4px solid var(--league); margin-bottom: 16px; }
+.live-score { background: color-mix(in srgb, var(--red) 12%, var(--surface-2)); }
+.live-tag.big { font-size: .8rem; padding: 2px 8px; }
+.live-note { margin: 0; }
+.tl-break.tl-live { color: var(--red); }
+.match-row.upcoming.is-live:hover { background: var(--surface-2); }
 /* coming matches */
 .match-row.upcoming { grid-template-columns: 52px minmax(0, 1fr) 54px minmax(0, 1fr) 150px; }
 .match-row.upcoming:hover { background: transparent; }

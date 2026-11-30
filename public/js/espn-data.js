@@ -13,11 +13,13 @@
   const TTL_MS = 5 * 60 * 1000;
   const COUNTRY = 'EE'; // viewer's country: ESPN videos are often region-locked
 
-  async function get(url) {
+  const LIVE_TTL_MS = 20 * 1000; // live scores and match details
+
+  async function get(url, ttl = TTL_MS) {
     const cacheKey = 'espn:' + url;
     try {
       const hit = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
-      if (hit && Date.now() - hit.t < TTL_MS) return hit.d;
+      if (hit && Date.now() - hit.t < ttl) return hit.d;
     } catch (e) { /* storage unavailable */ }
     const res = await fetch(url);
     if (!res.ok) throw new Error('ESPN API error ' + res.status);
@@ -59,6 +61,14 @@
 
   const ymd = (d) => d.toISOString().slice(0, 7).replace('-', '');
 
+  const statusOf = (st) => (st.state === 'post' ? 'FINISHED' : st.state === 'in' ? 'LIVE' : 'SCHEDULED');
+  // Current game time for a live match, e.g. "67'", "45'+2'" or "HT".
+  function liveClock(status) {
+    const st = (status && status.type) || {};
+    if (st.name === 'STATUS_HALFTIME' || /^half-?\s?time$/i.test(st.description || '') || st.shortDetail === 'HT') return 'HT';
+    return st.shortDetail || status.displayClock || 'Live';
+  }
+
   function mapScoreboardEvent(e, code) {
     const c = e.competitions[0];
     const { home, away } = sides(c.competitors);
@@ -67,7 +77,8 @@
       id: String(e.id),
       league: code,
       utcDate: e.date,
-      status: st.state === 'post' ? 'FINISHED' : st.state === 'in' ? 'LIVE' : 'SCHEDULED',
+      status: statusOf(st),
+      clock: st.state === 'in' ? liveClock(c.status) : null,
       venue: c.venue && c.venue.fullName ? c.venue.fullName : null,
       home: team(home),
       away: team(away),
@@ -156,8 +167,17 @@
       return out.sort((a, b) => a.utcDate.localeCompare(b.utcDate));
     },
 
+    // Games being played right now. ESPN's scoreboard without a date shows the current match day.
+    async getLiveMatches(code) {
+      const d = await get(`${BASE}/${slug(code)}/scoreboard`, LIVE_TTL_MS);
+      return (d.events || [])
+        .filter((e) => e.competitions && e.competitions[0].status.type.state === 'in')
+        .map((e) => mapScoreboardEvent(e, code))
+        .sort((a, b) => a.utcDate.localeCompare(b.utcDate));
+    },
+
     async getMatch(code, id) {
-      const d = await get(`${BASE}/${slug(code)}/summary?event=${encodeURIComponent(id)}`);
+      const d = await get(`${BASE}/${slug(code)}/summary?event=${encodeURIComponent(id)}`, LIVE_TTL_MS);
       const comp = d.header && d.header.competitions && d.header.competitions[0];
       if (!comp) throw new Error('Match not found');
       const { home, away } = sides(comp.competitors);
@@ -204,7 +224,8 @@
         id: String(id),
         league: code,
         utcDate: comp.date,
-        status: 'FINISHED',
+        status: statusOf((comp.status && comp.status.type) || {}),
+        clock: comp.status && comp.status.type && comp.status.type.state === 'in' ? liveClock(comp.status) : null,
         venue: gi.venue && gi.venue.fullName ? gi.venue.fullName + (gi.venue.address && gi.venue.address.city ? ', ' + gi.venue.address.city : '') : null,
         attendance: gi.attendance || null,
         referee: official ? official.displayName || official.fullName : null,
